@@ -14,7 +14,9 @@ from pathlib import Path
 
 DEFAULT_TIMEOUT_SEC = 10.0
 MAX_TIMEOUT_SEC = 120.0
-MAX_OUTPUT_BYTES = 64 * 1024  # 64 KiB per stream
+HEAD_BYTES = 8 * 1024  # 8 KiB
+TAIL_BYTES = 8 * 1024  # 8 KiB
+MAX_OUTPUT_BYTES = HEAD_BYTES + TAIL_BYTES  # 16 KiB per stream
 _READ_CHUNK_BYTES = 4096
 
 
@@ -47,23 +49,79 @@ def validate_timeout(timeout_sec: float | int) -> float:
     return value
 
 
-def _drain_stream(
-    stream,
-    limit: int,
-    buf: bytearray,
-    flag: list[bool],
-) -> None:
-    """Read a subprocess pipe to EOF while storing at most `limit` bytes."""
+class _StreamCapture:
+    """Bounded capture keeping a fixed head and a rolling tail per stream."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self._head_limit = max_bytes // 2
+        self._tail_limit = max_bytes - self._head_limit
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._dropped_bytes = 0
+
+    def feed(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        head_space = self._head_limit - len(self._head)
+        if head_space > 0:
+            self._head.extend(chunk[:head_space])
+            chunk = chunk[head_space:]
+        if not chunk:
+            return
+        if self._tail_limit == 0:
+            self._dropped_bytes += len(chunk)
+            return
+        if len(chunk) >= self._tail_limit:
+            self._dropped_bytes += len(self._tail) + (len(chunk) - self._tail_limit)
+            self._tail[:] = chunk[-self._tail_limit :]
+        else:
+            overflow = len(self._tail) + len(chunk) - self._tail_limit
+            if overflow > 0:
+                self._dropped_bytes += overflow
+                del self._tail[:overflow]
+            self._tail.extend(chunk)
+
+    def finish(self) -> tuple[str, bool]:
+        if self._dropped_bytes == 0:
+            raw = bytes(self._head + self._tail)
+            return raw.decode("utf-8", errors="replace"), False
+
+        dropped = self._dropped_bytes
+        head_bytes = bytes(self._head)
+        tail_bytes = bytes(self._tail)
+
+        # Trim head and tail to complete lines when a newline boundary exists.
+        head_nl = head_bytes.rfind(b"\n")
+        if head_nl >= 0:
+            dropped += len(head_bytes) - (head_nl + 1)
+            head_bytes = head_bytes[: head_nl + 1]
+
+        tail_nl = tail_bytes.find(b"\n")
+        if 0 <= tail_nl < len(tail_bytes) - 1:
+            dropped += tail_nl + 1
+            tail_bytes = tail_bytes[tail_nl + 1 :]
+
+        head_text = head_bytes.decode("utf-8", errors="replace")
+        tail_text = tail_bytes.decode("utf-8", errors="replace")
+        marker = f"... [{dropped} bytes truncated] ..."
+
+        parts: list[str] = []
+        if head_text:
+            parts.append(head_text if head_text.endswith("\n") else head_text + "\n")
+        parts.append(marker + ("\n" if tail_text else ""))
+        if tail_text:
+            parts.append(tail_text)
+        return "".join(parts), True
+
+
+def _drain_stream(stream, capture: _StreamCapture) -> None:
+    """Read a subprocess pipe to EOF into a bounded head+tail capture."""
     try:
         while True:
             chunk = stream.read(_READ_CHUNK_BYTES)
             if not chunk:
                 break
-            remaining = limit - len(buf)
-            if remaining > 0:
-                buf.extend(chunk[:remaining])
-            if len(chunk) > remaining:
-                flag[0] = True
+            capture.feed(chunk)
     finally:
         stream.close()
 
@@ -120,19 +178,17 @@ def run_command(
             duration_sec=time.monotonic() - start,
         )
 
-    stdout_buf = bytearray()
-    stderr_buf = bytearray()
-    stdout_trunc = [False]
-    stderr_trunc = [False]
+    stdout_capture = _StreamCapture(max_output_bytes)
+    stderr_capture = _StreamCapture(max_output_bytes)
 
     stdout_thread = threading.Thread(
         target=_drain_stream,
-        args=(proc.stdout, max_output_bytes, stdout_buf, stdout_trunc),
+        args=(proc.stdout, stdout_capture),
         daemon=True,
     )
     stderr_thread = threading.Thread(
         target=_drain_stream,
-        args=(proc.stderr, max_output_bytes, stderr_buf, stderr_trunc),
+        args=(proc.stderr, stderr_capture),
         daemon=True,
     )
     stdout_thread.start()
@@ -149,13 +205,16 @@ def run_command(
     stdout_thread.join(timeout=2.0)
     stderr_thread.join(timeout=2.0)
 
+    stdout_text, stdout_truncated = stdout_capture.finish()
+    stderr_text, stderr_truncated = stderr_capture.finish()
+
     duration = time.monotonic() - start
     return CommandResult(
         returncode=None if timed_out else proc.returncode,
-        stdout=stdout_buf.decode("utf-8", errors="replace"),
-        stderr=stderr_buf.decode("utf-8", errors="replace"),
+        stdout=stdout_text,
+        stderr=stderr_text,
         timed_out=timed_out,
-        stdout_truncated=stdout_trunc[0],
-        stderr_truncated=stderr_trunc[0],
+        stdout_truncated=stdout_truncated,
+        stderr_truncated=stderr_truncated,
         duration_sec=duration,
     )

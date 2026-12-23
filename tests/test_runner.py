@@ -56,15 +56,52 @@ def test_run_command_caps_output_size() -> None:
         [
             sys.executable,
             "-c",
-            "import sys; sys.stdout.write('A' * 5000); sys.stderr.write('E' * 5000)",
+            "import sys; sys.stdout.write('A' * 2500 + 'Z' * 2500); sys.stderr.write('E' * 2500 + 'W' * 2500)",
         ],
         max_output_bytes=128,
     )
     assert result.returncode == 0
     assert result.stdout_truncated is True
     assert result.stderr_truncated is True
-    assert result.stdout == "A" * 128
-    assert result.stderr == "E" * 128
+    assert result.stdout.startswith("A" * 64)
+    assert result.stdout.endswith("Z" * 64)
+    assert "4872 bytes truncated" in result.stdout
+    assert result.stderr.startswith("E" * 64)
+    assert result.stderr.endswith("W" * 64)
+    assert "4872 bytes truncated" in result.stderr
+
+
+def test_run_command_head_and_tail_trim_to_complete_lines() -> None:
+    script = (
+        "for i in range(2000):\n"
+        "    print(f'LINE-{i:04d} abcdefghijklmnopqrstuvwxyz')\n"
+    )
+    result = run_command([sys.executable, "-c", script])
+    assert result.returncode == 0
+    assert result.stdout_truncated is True
+    assert "bytes truncated" in result.stdout
+    lines = result.stdout.splitlines()
+    # First line is intact
+    assert lines[0] == "LINE-0000 abcdefghijklmnopqrstuvwxyz"
+    # Last line is intact
+    assert lines[-1] == "LINE-1999 abcdefghijklmnopqrstuvwxyz"
+    # Every non-marker line is a complete line (no partial LINE-xxxx fragments)
+    marker_lines = [ln for ln in lines if "bytes truncated" in ln]
+    assert len(marker_lines) == 1
+    non_marker = [ln for ln in lines if ln != marker_lines[0]]
+    assert all(ln.startswith("LINE-") and ln.endswith("abcdefghijklmnopqrstuvwxyz") for ln in non_marker)
+
+
+def test_run_command_default_head_and_tail_8kib_each() -> None:
+    # 10 KiB of 'H', 10 KiB of 'M', 10 KiB of 'T' -> keeps 8 KiB head and 8 KiB tail
+    script = "import sys; sys.stdout.write('H' * 10240 + 'M' * 10240 + 'T' * 10240)"
+    result = run_command([sys.executable, "-c", script])
+    assert result.returncode == 0
+    assert result.stdout_truncated is True
+    assert result.stdout.startswith("H" * 8192)
+    assert result.stdout.endswith("T" * 8192)
+    assert "M" not in result.stdout
+    assert "14336 bytes truncated" in result.stdout
 
 
 def test_run_command_missing_executable() -> None:
