@@ -41,6 +41,25 @@ def test_parse_iverilog_error_with_continuation_line() -> None:
     assert "Perhaps" in diags[0]["message"]
 
 
+def test_parse_iverilog_file_line_continuation() -> None:
+    stderr = (
+        "/tmp/dup.v:3: error: 'x' has already been declared in this scope.\n"
+        "/tmp/dup.v:2:      : It was declared here as a net.\n"
+    )
+    diags = parse_iverilog_diagnostics(stderr)
+    assert diags == [
+        {
+            "file": "/tmp/dup.v",
+            "line": 3,
+            "severity": "error",
+            "message": (
+                "'x' has already been declared in this scope. "
+                "/tmp/dup.v:2: It was declared here as a net."
+            ),
+        }
+    ]
+
+
 def test_parse_iverilog_warning_and_explicit_error() -> None:
     stderr = (
         "top.v:4: warning: implicit net foo\n"

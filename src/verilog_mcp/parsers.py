@@ -7,6 +7,12 @@ from typing import Any
 import re
 
 # Matches e.g.:
+#   /tmp/dup.v:2:      : It was declared here as a net.
+_IVERILOG_FILE_LINE_CONT_RE = re.compile(
+    r"^(?P<file>.+?):(?P<line>\d+):\s+:\s*(?P<message>.+)$"
+)
+
+# Matches e.g.:
 #   broken.v:3: syntax error
 #   foo.v:12: error: something bad
 #   foo.v:5: warning: unused wire
@@ -41,6 +47,17 @@ def parse_iverilog_diagnostics(stderr: str) -> list[dict[str, Any]]:
     for raw_line in stderr.splitlines():
         line = raw_line.strip()
         if not line or _IVERILOG_NOISE_RE.match(line):
+            continue
+
+        match = _IVERILOG_FILE_LINE_CONT_RE.match(line)
+        if match:
+            if diagnostics:
+                extra = match.group("message").strip()
+                if extra:
+                    loc = f"{match.group('file')}:{match.group('line')}:"
+                    diagnostics[-1]["message"] = (
+                        f"{diagnostics[-1]['message']} {loc} {extra}"
+                    )
             continue
 
         match = _IVERILOG_FILE_LINE_RE.match(line)
