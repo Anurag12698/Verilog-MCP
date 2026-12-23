@@ -111,6 +111,27 @@ def test_run_command_missing_executable() -> None:
     assert "Command not found" in result.stderr
 
 
+def test_run_command_missing_cwd(tmp_path: Path) -> None:
+    missing_dir = tmp_path / "does_not_exist"
+    result = run_command([sys.executable, "-c", "pass"], cwd=missing_dir)
+    assert result.returncode is None
+    assert result.timed_out is False
+    assert "Command not found" not in result.stderr
+    assert "Working directory" in result.stderr
+    assert str(missing_dir) in result.stderr
+
+
+def test_run_command_cwd_is_file(tmp_path: Path) -> None:
+    not_a_dir = tmp_path / "file.txt"
+    not_a_dir.write_text("hi\n")
+    result = run_command([sys.executable, "-c", "pass"], cwd=not_a_dir)
+    assert result.returncode is None
+    assert result.timed_out is False
+    assert "Command not found" not in result.stderr
+    assert "Working directory" in result.stderr
+    assert str(not_a_dir) in result.stderr
+
+
 @pytest.mark.parametrize("bad_cmd", [[], "echo hi", ["echo", 123]])
 def test_run_command_rejects_invalid_cmd(bad_cmd) -> None:
     with pytest.raises(RunnerError):

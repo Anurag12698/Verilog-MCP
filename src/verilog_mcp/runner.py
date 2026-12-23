@@ -167,11 +167,25 @@ def run_command(
             shell=False,
             start_new_session=True,
         )
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if cwd is not None and (str(exc.filename) == str(cwd) or not Path(cwd).exists()):
+            detail = f"Working directory not found: {cwd}"
+        else:
+            detail = f"Command not found: {cmd[0]}"
         return CommandResult(
             returncode=None,
             stdout="",
-            stderr=f"Command not found: {cmd[0]}",
+            stderr=detail,
+            timed_out=False,
+            stdout_truncated=False,
+            stderr_truncated=False,
+            duration_sec=time.monotonic() - start,
+        )
+    except NotADirectoryError:
+        return CommandResult(
+            returncode=None,
+            stdout="",
+            stderr=f"Working directory is not a directory: {cwd}",
             timed_out=False,
             stdout_truncated=False,
             stderr_truncated=False,
