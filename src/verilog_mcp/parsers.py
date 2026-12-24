@@ -35,6 +35,16 @@ _IVERILOG_NOISE_RE = re.compile(
 
 _YOSYS_ERROR_RE = re.compile(r"(?:^|:\s*)(ERROR:\s*.+)$")
 
+# Matches real Icarus Verilog vvp $error output:
+#   ERROR: /tmp/err_tb.v:4: bad value: 7
+#          Time: 0  Scope: err_tb
+_VVP_ERROR_RE = re.compile(
+    r"^ERROR:\s+(?P<file>.+?):(?P<line>\d+):\s*(?P<message>.*)$"
+)
+_VVP_TIME_SCOPE_RE = re.compile(
+    r"^\s*Time:\s*(?P<time>\S+)\s+Scope:\s*(?P<scope>\S+)\s*$"
+)
+
 
 def parse_iverilog_diagnostics(stderr: str) -> list[dict[str, Any]]:
     """Parse structured diagnostics from Icarus Verilog stderr.
@@ -132,4 +142,39 @@ def parse_yosys_errors(stderr: str, stdout: str = "") -> list[str]:
             match = _YOSYS_ERROR_RE.search(line)
             if match:
                 errors.append(line)
+    return errors
+
+
+def parse_vvp_errors(stdout: str, stderr: str = "") -> list[dict[str, Any]]:
+    """Extract structured Icarus Verilog `$error` messages from vvp output.
+
+    Does not guess pass/fail from arbitrary printed text (such as `$display`).
+    """
+    errors: list[dict[str, Any]] = []
+    for text in (stdout, stderr):
+        lines = text.splitlines()
+        i = 0
+        while i < len(lines):
+            match = _VVP_ERROR_RE.match(lines[i])
+            if not match:
+                i += 1
+                continue
+            time_val: str | None = None
+            scope_val: str | None = None
+            if i + 1 < len(lines):
+                meta = _VVP_TIME_SCOPE_RE.match(lines[i + 1])
+                if meta:
+                    time_val = meta.group("time")
+                    scope_val = meta.group("scope")
+                    i += 1
+            errors.append(
+                {
+                    "file": match.group("file"),
+                    "line": int(match.group("line")),
+                    "message": match.group("message").strip(),
+                    "time": time_val,
+                    "scope": scope_val,
+                }
+            )
+            i += 1
     return errors

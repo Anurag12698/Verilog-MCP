@@ -118,3 +118,34 @@ def test_parse_yosys_errors() -> None:
     assert len(errors) == 2
     assert "TOK_ENDMODULE" in errors[0]
     assert "nonexistent" in errors[1]
+
+
+def test_parse_vvp_errors_extracts_dollar_error_and_ignores_plain_text() -> None:
+    from verilog_mcp.parsers import parse_vvp_errors
+
+    stdout = (
+        "out_msg\n"
+        "FAIL: arbitrary printed text is ignored\n"
+        "ERROR: /tmp/err_tb.v:4: bad value: 7\n"
+        "       Time: 0  Scope: err_tb\n"
+        "ERROR: /tmp/err_tb.v:5: second error\n"
+        "       Time: 10  Scope: err_tb.dut\n"
+        "after\n"
+    )
+    errors = parse_vvp_errors(stdout)
+    assert errors == [
+        {
+            "file": "/tmp/err_tb.v",
+            "line": 4,
+            "message": "bad value: 7",
+            "time": "0",
+            "scope": "err_tb",
+        },
+        {
+            "file": "/tmp/err_tb.v",
+            "line": 5,
+            "message": "second error",
+            "time": "10",
+            "scope": "err_tb.dut",
+        },
+    ]

@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 
 from verilog_mcp.parsers import (
     parse_iverilog_diagnostics,
+    parse_vvp_errors,
     parse_yosys_errors,
     parse_yosys_stats,
 )
@@ -71,6 +72,10 @@ def run_simulation(
     Compilation outputs and vvp's working directory are both placed inside an
     isolated temporary directory. Enforces timeout_sec on both compilation and
     simulation and caps captured output size.
+
+    Note: "success" only means compilation succeeded and vvp exited 0 without
+    timing out — it does NOT imply testbench assertions passed. Inspect
+    "runtime_errors" for $error output and "stdout" for testbench results.
     """
     validated_files = validate_files(files)
     top = validate_top_module(top_module)
@@ -94,11 +99,13 @@ def run_simulation(
         if compile_result.returncode != 0 or compile_result.timed_out:
             return {
                 "success": False,
+                "success_meaning": "compilation succeeded and vvp exited 0 without timing out (does not imply testbench assertions passed)",
                 "stage": "compile",
                 "top_module": top,
                 "returncode": compile_result.returncode,
                 "timed_out": compile_result.timed_out,
                 "diagnostics": parse_iverilog_diagnostics(compile_result.stderr),
+                "runtime_errors": [],
                 "stdout": compile_result.stdout,
                 "stderr": compile_result.stderr,
                 "stdout_truncated": compile_result.stdout_truncated,
@@ -115,11 +122,13 @@ def run_simulation(
 
     return {
         "success": sim_result.returncode == 0 and not sim_result.timed_out,
+        "success_meaning": "vvp exited 0 without timing out (does not imply testbench assertions passed)",
         "stage": "simulate",
         "top_module": top,
         "returncode": sim_result.returncode,
         "timed_out": sim_result.timed_out,
         "diagnostics": [],
+        "runtime_errors": parse_vvp_errors(sim_result.stdout, sim_result.stderr),
         "stdout": sim_result.stdout,
         "stderr": sim_result.stderr,
         "stdout_truncated": sim_result.stdout_truncated,

@@ -174,6 +174,35 @@ endmodule
     assert "AFTER_STOP" not in result["stdout"]
 
 
+def test_simulate_surfaces_dollar_error_and_clarifies_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VERILOG_WORKSPACE", str(tmp_path))
+    tb = tmp_path / "err_tb.v"
+    tb.write_text(
+        """
+module err_tb;
+  initial begin
+    $display("FAIL: plain text only");
+    $error("assertion boom");
+  end
+endmodule
+""".lstrip()
+    )
+
+    result = run_simulation(["err_tb.v"], "err_tb", timeout_sec=5)
+    # success still means only that vvp exited 0 without timing out
+    assert result["success"] is True
+    assert result["returncode"] == 0
+    assert "vvp exited 0" in result["success_meaning"]
+    assert "assertion" in result["success_meaning"].lower()
+    assert len(result["runtime_errors"]) == 1
+    assert result["runtime_errors"][0]["line"] == 4
+    assert result["runtime_errors"][0]["message"] == "assertion boom"
+    assert result["runtime_errors"][0]["scope"] == "err_tb"
+    assert "vvp exited 0" in (run_simulation.__doc__ or "")
+
+
 def test_synthesize_counter_cell_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VERILOG_WORKSPACE", str(FIXTURES_DIR))
     result = synthesize_verilog(["counter.v"], "counter")
