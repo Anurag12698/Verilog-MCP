@@ -213,8 +213,10 @@ def run_command(
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
-        _kill_process_group(proc.pid)
-        proc.wait()
+    finally:
+        if proc.poll() is None:
+            _kill_process_group(proc.pid)
+            proc.wait()
 
     stdout_thread.join(timeout=2.0)
     stderr_thread.join(timeout=2.0)

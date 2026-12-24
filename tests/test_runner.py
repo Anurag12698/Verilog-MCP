@@ -51,6 +51,43 @@ def test_run_command_times_out_and_kills_process() -> None:
     assert result.duration_sec < 5.0
 
 
+def test_run_command_kills_process_group_on_unexpected_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import subprocess
+
+    real_popen = subprocess.Popen
+    spawned: list[subprocess.Popen] = []
+
+    class BoomPopen(real_popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            spawned.append(self)
+
+        def wait(self, timeout=None):
+            if timeout is not None:
+                raise RuntimeError("boom")
+            return super().wait(timeout=timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", BoomPopen)
+
+    try:
+        with pytest.raises(RuntimeError, match="boom"):
+            run_command([sys.executable, "-c", "import time; time.sleep(30)"], timeout_sec=5)
+        assert len(spawned) == 1
+        assert spawned[0].poll() is not None
+    finally:
+        for proc in spawned:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+
+
 def test_run_command_caps_output_size() -> None:
     result = run_command(
         [
