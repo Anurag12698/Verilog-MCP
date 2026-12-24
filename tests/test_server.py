@@ -50,6 +50,42 @@ def test_compile_missing_top_module(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(result["diagnostics"]) == 1
 
 
+def test_compile_and_simulate_relative_include(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VERILOG_WORKSPACE", str(tmp_path))
+    sub = tmp_path / "rtl"
+    sub.mkdir()
+    (sub / "defs.vh").write_text("`define INC_VAL 42\n")
+    (sub / "inc_mod.v").write_text(
+        """
+module inc_mod(output [7:0] y);
+  `include "defs.vh"
+  assign y = `INC_VAL;
+endmodule
+""".lstrip()
+    )
+    (sub / "inc_tb.v").write_text(
+        """
+module inc_tb;
+  wire [7:0] y;
+  inc_mod dut(.y(y));
+  initial begin
+    #1;
+    $display("INC_Y=%0d", y);
+  end
+endmodule
+""".lstrip()
+    )
+
+    compile_res = compile_verilog(["rtl/inc_mod.v"], "inc_mod")
+    assert compile_res["success"] is True, compile_res["stderr"]
+
+    sim_res = run_simulation(["rtl/inc_mod.v", "rtl/inc_tb.v"], "inc_tb", timeout_sec=5)
+    assert sim_res["success"] is True, sim_res["stderr"]
+    assert "INC_Y=42" in sim_res["stdout"]
+
+
 def test_simulate_valid_testbench_runs_in_temp_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

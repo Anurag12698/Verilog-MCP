@@ -37,6 +37,7 @@ def compile_verilog(files: list[str], top_module: str) -> dict[str, Any]:
         cmd = [
             "iverilog",
             "-g2012",
+            "-grelative-include",
             "-s",
             top,
             "-o",
@@ -81,6 +82,7 @@ def run_simulation(
         compile_cmd = [
             "iverilog",
             "-g2012",
+            "-grelative-include",
             "-s",
             top,
             "-o",
