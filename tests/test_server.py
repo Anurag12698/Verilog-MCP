@@ -203,6 +203,70 @@ endmodule
     assert "vvp exited 0" in (run_simulation.__doc__ or "")
 
 
+def test_simulate_relative_readmemh_and_readmemb_with_data_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VERILOG_WORKSPACE", str(tmp_path))
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    hex_file = data_dir / "init.hex"
+    hex_file.write_text("AA\nBB\n")
+    bin_file = data_dir / "bits.mem"
+    bin_file.write_text("1010\n0101\n")
+
+    tb = tmp_path / "mem_tb.v"
+    tb.write_text(
+        """
+module mem_tb;
+  reg [7:0] hmem [0:1];
+  reg [3:0] bmem [0:1];
+  integer fd;
+  initial begin
+    $readmemh("data/init.hex", hmem);
+    $readmemb("data/bits.mem", bmem);
+    $display("HEX=%02X_%02X BIN=%b_%b", hmem[0], hmem[1], bmem[0], bmem[1]);
+    fd = $fopen("data/init.hex", "w");
+    $fwrite(fd, "OVERWRITTEN\\n");
+    $fclose(fd);
+  end
+endmodule
+""".lstrip()
+    )
+
+    result = run_simulation(
+        ["mem_tb.v"],
+        "mem_tb",
+        timeout_sec=5,
+        data_files=["data/init.hex", "data/bits.mem"],
+    )
+    assert result["success"] is True, result["stderr"]
+    assert "HEX=aa_bb BIN=1010_0101" in result["stdout"]
+    # Copying into the temp dir keeps the workspace file safe from writes.
+    assert hex_file.read_text() == "AA\nBB\n"
+
+
+def test_simulate_data_files_blocks_traversal_symlink_and_bad_ext(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tb = ws / "tb.v"
+    tb.write_text("module tb; endmodule\n")
+    outside = tmp_path / "outside.hex"
+    outside.write_text("FF\n")
+    (ws / "escape.hex").symlink_to(outside)
+    (ws / "bad.py").write_text("x = 1\n")
+
+    monkeypatch.setenv("VERILOG_WORKSPACE", str(ws))
+
+    with pytest.raises(SecurityError, match="outside the workspace"):
+        run_simulation(["tb.v"], "tb", data_files=["../outside.hex"])
+    with pytest.raises(SecurityError, match="outside the workspace"):
+        run_simulation(["tb.v"], "tb", data_files=["escape.hex"])
+    with pytest.raises(SecurityError, match="Unsupported file extension"):
+        run_simulation(["tb.v"], "tb", data_files=["bad.py"])
+
+
 def test_synthesize_counter_cell_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VERILOG_WORKSPACE", str(FIXTURES_DIR))
     result = synthesize_verilog(["counter.v"], "counter")

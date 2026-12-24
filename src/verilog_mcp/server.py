@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,12 @@ from verilog_mcp.parsers import (
     parse_yosys_stats,
 )
 from verilog_mcp.runner import DEFAULT_TIMEOUT_SEC, run_command, validate_timeout
-from verilog_mcp.security import validate_files, validate_top_module
+from verilog_mcp.security import (
+    get_workspace,
+    validate_data_files,
+    validate_files,
+    validate_top_module,
+)
 
 mcp = FastMCP("verilog-mcp")
 
@@ -66,18 +72,28 @@ def run_simulation(
     files: list[str],
     top_module: str,
     timeout_sec: float = 10,
+    data_files: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compile with iverilog and simulate the testbench (top_module) with vvp.
 
     Compilation outputs and vvp's working directory are both placed inside an
-    isolated temporary directory. Enforces timeout_sec on both compilation and
-    simulation and caps captured output size.
+    isolated temporary directory. Optional `data_files` (e.g. .hex/.mem/.bin/
+    .dat/.txt inputs for $readmemh/$readmemb) are validated against the
+    workspace and copied into the temp directory preserving relative paths so
+    writes never modify the workspace. Enforces timeout_sec on both compilation
+    and simulation and caps captured output size.
 
     Note: "success" only means compilation succeeded and vvp exited 0 without
     timing out — it does NOT imply testbench assertions passed. Inspect
     "runtime_errors" for $error output and "stdout" for testbench results.
     """
-    validated_files = validate_files(files)
+    workspace = get_workspace()
+    validated_files = validate_files(files, workspace=workspace)
+    validated_data_files = (
+        validate_data_files(data_files, workspace=workspace)
+        if data_files is not None
+        else []
+    )
     top = validate_top_module(top_module)
     timeout = validate_timeout(timeout_sec)
 
@@ -113,6 +129,12 @@ def run_simulation(
                 "compile_stderr": compile_result.stderr,
                 "duration_sec": round(compile_result.duration_sec, 4),
             }
+
+        for data_path in validated_data_files:
+            rel_path = data_path.relative_to(workspace)
+            dest = tmp_path / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(data_path, dest)
 
         sim_result = run_command(
             ["vvp", "-n", str(sim_path)],
