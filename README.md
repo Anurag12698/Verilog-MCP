@@ -21,8 +21,8 @@ The installed console script entry point is `verilog-mcp`, which runs `verilog_m
 
 | Tool | Parameters | Description |
 | :--- | :--- | :--- |
-| `compile_verilog` | `files: list[str]`, `top_module: str` | Compiles with `iverilog -g2012 -s <top_module>` into a temporary directory. Parses diagnostics (including Icarus errors without an `error:` prefix, like `broken.v:3: syntax error`) and always returns raw `stderr`. |
-| `run_simulation` | `files: list[str]`, `top_module: str`, `timeout_sec: float = 10` | Compiles and runs the testbench (`top_module`) with `vvp` inside a temporary directory. Kills the process group on timeout and caps captured stdout/stderr to an 8 KiB head + 8 KiB rolling tail per stream. |
+| `compile_verilog` | `files: list[str]`, `top_module: str` | Compiles with `iverilog -g2012 -grelative-include -s <top_module>` into a temporary directory (so relative `` `include `` works next to each source file). Parses diagnostics (including Icarus errors without an `error:` prefix like `broken.v:3: syntax error`, and `file:line:      : ...` continuation lines) and always returns raw `stderr`. |
+| `run_simulation` | `files: list[str]`, `top_module: str`, `timeout_sec: float = 10`, `data_files: list[str] \| None = None` | Compiles with `iverilog -g2012 -grelative-include` and runs the testbench (`top_module`) with `vvp -n` (non-interactive, so `$stop` exits cleanly) inside a temporary directory. Optional `data_files` (`.hex`, `.mem`, `.bin`, `.dat`, `.txt` for `$readmemh`/`$readmemb`) are validated against the workspace and copied into the temp dir preserving relative paths. Kills the process group in `finally` if still running, caps captured stdout/stderr to an 8 KiB head + 8 KiB rolling tail per stream (with complete-line trimming and a truncation marker), includes `success_meaning` clarifying that `success` only means `vvp` exited `0` without timing out, and surfaces `$error` messages separately in `runtime_errors` (without guessing pass/fail from arbitrary printed text). |
 | `synthesize_verilog` | `files: list[str]`, `top_module: str` | Runs `yosys -q -p "synth -top <top_module>; tee -q -o stats.json stat -json" <files...>` in a temporary directory and returns `num_cells` and `num_cells_by_type` from the JSON `design` block. |
 
 ## Antigravity MCP Configuration
@@ -65,9 +65,10 @@ In Antigravity, you can inspect connected MCP servers under **Additional Options
 ## Security Model & Known Limitations
 
 What is enforced:
-- Only existing regular `.v` and `.sv` files that resolve inside `VERILOG_WORKSPACE` (via `Path.resolve()` and `is_relative_to()`) are accepted. Path traversal (`../`) and symlink escapes are rejected before checking file existence.
+- Only existing regular `.v` and `.sv` source files (and `.hex`, `.mem`, `.bin`, `.dat`, `.txt` for `run_simulation`'s `data_files`) that resolve inside `VERILOG_WORKSPACE` (via `Path.resolve()` and `is_relative_to()`) are accepted. Path traversal (`../`) and symlink escapes are rejected before checking file existence.
+- `data_files` are copied (not symlinked) into the temporary directory preserving relative paths, so simulation writes cannot modify workspace files.
 - `top_module` must be a plain ASCII identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
-- All subprocesses run with `shell=False`, explicit timeouts (capped at 120 s), process-group `SIGKILL` cleanup on timeout, `stdin=DEVNULL`, and an 8 KiB head + 8 KiB rolling tail output cap per stream.
+- All subprocesses run with `shell=False`, explicit timeouts (capped at 120 s), process-group `SIGKILL` cleanup in a `finally` block if still running (on timeout or unexpected error), `stdin=DEVNULL`, and an 8 KiB head + 8 KiB rolling tail output cap per stream (trimmed to complete lines where possible, keeping raw bytes for a single huge line without newlines, with a `... [N bytes truncated] ...` marker).
 - Yosys receives source files as positional CLI arguments (never interpolated into the `-p` script string) and writes `stats.json` to a fixed relative filename inside a temporary directory.
 - All build, simulation, and synthesis outputs run in a temporary directory (`vvp` uses it as its working directory).
 - Nothing is ever printed to `stdout` (required for stdio JSON-RPC).
