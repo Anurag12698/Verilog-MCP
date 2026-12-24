@@ -62,9 +62,75 @@ When `VERILOG_WORKSPACE` is unset, the server falls back to its current working 
 
 In Antigravity, you can inspect connected MCP servers under **Additional Options (...) > MCP Servers** (or **Plugins > Installed > MCP Servers** in the App, or `/mcp` in the `agy` CLI).
 
+## Demo
+
+`demo/alu.v` is a 4-bit ALU (`ADD`, `SUB`, `AND`, `OR`, plus `zero`) with one deliberate syntax error (a missing `;` on line 13). `demo/alu_tb.v` runs 8 checks across all operations and reports mismatches with `$error`.
+
+After fixing line 13 in `demo/alu.v`:
+- `run_simulation` prints `PASS: all 8 ALU checks passed`.
+- `synthesize_verilog` reports **57 generic logic cells** (unmapped Yosys internal cells such as `$_ANDNOT_`, `$_XOR_`, `$_MUX_` — **not** gates on a real chip, because this flow does not map to a target standard-cell library).
+
+After recording or trying the demo, restore the deliberate bug with `git restore demo/alu.v`.
+
+## Running in Docker (OS-Level Isolation)
+
+Because path validation alone cannot stop Verilog directives (`` `include ``, `$readmemh`/`$readmemb`, `$fopen`) from accessing files outside the workspace, run untrusted Verilog inside a hardened container.
+
+### Build
+
+```bash
+docker build -t verilog-mcp:latest .
+```
+
+### Run over stdio
+
+```bash
+docker run -i --rm \
+  --network none \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+  --memory=512m \
+  --pids-limit=128 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  -v /path/to/your/verilog/workspace:/workspace:ro \
+  verilog-mcp:latest
+```
+
+Note the `-i` flag (without `-t`) so stdin/stdout stay clean for MCP JSON-RPC.
+
+### Matching `mcp_config.json` entry
+
+```json
+{
+  "mcpServers": {
+    "verilog-mcp": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=256m",
+        "--memory=512m",
+        "--pids-limit=128",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "-v",
+        "/path/to/your/verilog/workspace:/workspace:ro",
+        "verilog-mcp:latest"
+      ]
+    }
+  }
+}
+```
+
 ## Security Model & Known Limitations
 
-What is enforced:
+What is enforced by the Python server:
 - Only existing regular `.v` and `.sv` source files (and `.hex`, `.mem`, `.bin`, `.dat`, `.txt` for `run_simulation`'s `data_files`) that resolve inside `VERILOG_WORKSPACE` (via `Path.resolve()` and `is_relative_to()`) are accepted. Path traversal (`../`) and symlink escapes are rejected before checking file existence.
 - `data_files` are copied (not symlinked) into the temporary directory preserving relative paths, so simulation writes cannot modify workspace files.
 - `top_module` must be a plain ASCII identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
@@ -73,4 +139,8 @@ What is enforced:
 - All build, simulation, and synthesis outputs run in a temporary directory (`vvp` uses it as its working directory).
 - Nothing is ever printed to `stdout` (required for stdio JSON-RPC).
 
-**Important limitation:** Path validation only checks the file paths passed directly to the MCP tools. It does **not** prevent Verilog source code from using `` `include ``, `$readmemh` / `$readmemb`, or `$fopen` to read or write files outside `VERILOG_WORKSPACE` when processed by `iverilog`, `vvp`, or `yosys`. Only run untrusted Verilog inside an OS-level sandbox or container.
+Known limitations:
+- **In-language file access:** Path validation only checks the file paths passed directly to the MCP tools. It does **not** prevent Verilog source code from using `` `include ``, `$readmemh` / `$readmemb`, or `$fopen` to read or write files outside `VERILOG_WORKSPACE` when processed by `iverilog`, `vvp`, or `yosys`. Running directly on the host offers no isolation against malicious Verilog — use the hardened Docker setup above (or another OS-level sandbox/container).
+- **What Docker does and does not isolate:** With `--network none --read-only --tmpfs /tmp:... --memory=512m --pids-limit=128 --cap-drop=ALL --security-opt=no-new-privileges -v <ws>:/workspace:ro`, Verilog cannot reach the network, write to the mounted workspace, read host files outside the mount, escalate privileges, or fork-bomb/OOM the host. It can still read *any* file inside the mounted workspace (via `` `include ``, `$readmemh`, `$fopen`) and write scratch data into the 256 MiB `/tmp` tmpfs. It also does not cap CPU shares unless you additionally pass `--cpus=...`.
+- **Generic synthesis counts:** `synthesize_verilog` reports Yosys unmapped generic logic cells (`$_AND_`, `$_XOR_`, `$_DFF_P_`, etc.), not technology-mapped gates on a real chip.
+- **Container tests pending:** `Dockerfile` and `.dockerignore` have been added, but container build/runtime isolation tests have not yet been executed in this environment because Docker Desktop WSL integration was not enabled.
