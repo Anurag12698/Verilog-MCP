@@ -106,7 +106,7 @@ def run_simulation(
             }
 
         sim_result = run_command(
-            ["vvp", str(sim_path)],
+            ["vvp", "-n", str(sim_path)],
             cwd=tmp_path,
             timeout_sec=timeout,
         )

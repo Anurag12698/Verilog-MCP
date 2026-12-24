@@ -112,6 +112,32 @@ endmodule
     assert result["duration_sec"] < 5.0
 
 
+def test_simulate_dollar_stop_does_not_open_interactive_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VERILOG_WORKSPACE", str(tmp_path))
+    tb = tmp_path / "stop_tb.v"
+    tb.write_text(
+        """
+module stop_tb;
+  initial begin
+    $display("BEFORE_STOP");
+    $stop;
+    $display("AFTER_STOP");
+  end
+endmodule
+""".lstrip()
+    )
+
+    result = run_simulation(["stop_tb.v"], "stop_tb", timeout_sec=5)
+    assert result["success"] is True
+    assert result["timed_out"] is False
+    assert "BEFORE_STOP" in result["stdout"]
+    assert "$stop called" in result["stdout"]
+    assert "** VVP Stop" not in result["stdout"]
+    assert "AFTER_STOP" not in result["stdout"]
+
+
 def test_synthesize_counter_cell_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VERILOG_WORKSPACE", str(FIXTURES_DIR))
     result = synthesize_verilog(["counter.v"], "counter")
