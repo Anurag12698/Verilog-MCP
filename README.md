@@ -64,6 +64,8 @@ In Antigravity, you can inspect connected MCP servers under **Additional Options
 
 ## Demo
 
+![verilog-mcp demo](demo/demo.gif)
+
 `demo/alu.v` is a 4-bit ALU (`ADD`, `SUB`, `AND`, `OR`, plus `zero`) with one deliberate syntax error (a missing `;` on line 13). `demo/alu_tb.v` runs 8 checks across all operations and reports mismatches with `$error`.
 
 After fixing line 13 in `demo/alu.v`:
